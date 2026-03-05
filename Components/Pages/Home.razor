@@ -1,0 +1,458 @@
+@page "/"
+@rendermode InteractiveServer
+@inject PropertySearchService SearchService
+@implements IDisposable
+
+<PageTitle>Water-View Property Finder</PageTitle>
+
+<div class="row g-4">
+
+    <!-- ═══════════ Search form ═══════════ -->
+    <div class="col-lg-4 col-xl-3">
+        <div class="card shadow-sm h-100">
+            <div class="card-header bg-primary text-white fw-semibold">
+                <i class="bi bi-search me-2"></i>Search Properties
+            </div>
+            <div class="card-body">
+                <EditForm Model="_params" OnValidSubmit="RunSearchAsync" novalidate>
+                    <DataAnnotationsValidator />
+
+                    <!-- State -->
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">State <span class="text-danger">*</span></label>
+                        <InputText @bind-Value="_params.State"
+                                   class="form-control text-uppercase"
+                                   placeholder="e.g. TX"
+                                   maxlength="2"
+                                   disabled="@_searching" />
+                        <ValidationMessage For="() => _params.State" class="text-danger small" />
+                    </div>
+
+                    <!-- County -->
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">County <span class="text-danger">*</span></label>
+                        <InputText @bind-Value="_params.County"
+                                   class="form-control"
+                                   placeholder="e.g. Travis"
+                                   disabled="@_searching" />
+                        <ValidationMessage For="() => _params.County" class="text-danger small" />
+                        <div class="form-text">Enter county name without "County".</div>
+                    </div>
+
+                    <!-- Water feature types -->
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">Water Feature Types</label>
+                        <div class="form-check">
+                            <InputCheckbox @bind-Value="_params.IncludeStreamsRivers"
+                                           class="form-check-input"
+                                           id="chkStreams"
+                                           disabled="@_searching" />
+                            <label class="form-check-label" for="chkStreams">
+                                <i class="bi bi-water text-primary me-1"></i>Streams / Rivers / Creeks
+                            </label>
+                        </div>
+                        <div class="form-check">
+                            <InputCheckbox @bind-Value="_params.IncludeLakesPonds"
+                                           class="form-check-input"
+                                           id="chkLakes"
+                                           disabled="@_searching" />
+                            <label class="form-check-label" for="chkLakes">
+                                <i class="bi bi-droplet-fill text-info me-1"></i>Lakes / Ponds
+                            </label>
+                        </div>
+                        <div class="form-check">
+                            <InputCheckbox @bind-Value="_params.IncludeReservoirs"
+                                           class="form-check-input"
+                                           id="chkReservoirs"
+                                           disabled="@_searching" />
+                            <label class="form-check-label" for="chkReservoirs">
+                                <i class="bi bi-droplet text-secondary me-1"></i>Reservoirs
+                            </label>
+                        </div>
+                        @if (_params is { AnyFeatureTypeSelected: false })
+                        {
+                            <div class="text-danger small mt-1">Select at least one feature type.</div>
+                        }
+                    </div>
+
+                    <!-- Radius slider -->
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">
+                            Search Radius: <strong>@_params.RadiusMiles.ToString("0.0") mi</strong>
+                        </label>
+                        <input type="range"
+                               class="form-range"
+                               min="0.1" max="5.0" step="0.1"
+                               value="@_params.RadiusMiles.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                               @oninput="OnRadiusChanged"
+                               disabled="@_searching" />
+                        <div class="d-flex justify-content-between form-text">
+                            <span>0.1 mi</span><span>5.0 mi</span>
+                        </div>
+                    </div>
+
+                    <!-- Result limit -->
+                    <div class="mb-4">
+                        <label class="form-label fw-medium">Max Properties to Fetch</label>
+                        <InputNumber @bind-Value="_params.Limit"
+                                     class="form-control"
+                                     min="1" max="500"
+                                     disabled="@_searching" />
+                        <div class="form-text">Rentcast maximum is 500.</div>
+                    </div>
+
+                    <button type="submit"
+                            class="btn btn-primary w-100"
+                            disabled="@(_searching || !_params.AnyFeatureTypeSelected)">
+                        @if (_searching)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status"></span>
+                            <span>Searching…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-search me-2"></i>
+                            <span>Find Properties</span>
+                        }
+                    </button>
+
+                    @if (_searching)
+                    {
+                        <button type="button"
+                                class="btn btn-outline-secondary w-100 mt-2"
+                                @onclick="CancelSearch">
+                            <i class="bi bi-x-circle me-1"></i>Cancel
+                        </button>
+                    }
+                </EditForm>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════ Results panel ═══════════ -->
+    <div class="col-lg-8 col-xl-9">
+
+        <!-- Progress bar -->
+        @if (_searching && _progress is not null)
+        {
+            <div class="alert alert-info d-flex align-items-center mb-3 py-2">
+                <div class="spinner-border spinner-border-sm me-3 flex-shrink-0" role="status"></div>
+                <div class="flex-grow-1">
+                    <div class="small mb-1">@_progress.Message</div>
+                    <div class="progress" style="height:6px">
+                        <div class="progress-bar progress-bar-striped progress-bar-animated"
+                             style="width: @(_progress.PercentComplete)%"></div>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <!-- Error -->
+        @if (_errorMessage is not null)
+        {
+            <div class="alert alert-danger d-flex align-items-start">
+                <i class="bi bi-exclamation-triangle-fill me-2 mt-1 flex-shrink-0"></i>
+                <div>
+                    <strong>Error:</strong> @_errorMessage
+                </div>
+            </div>
+        }
+
+        <!-- No results yet -->
+        @if (!_searching && _result is null && _errorMessage is null)
+        {
+            <div class="text-center text-muted py-5">
+                <i class="bi bi-water display-1 d-block mb-3 text-primary opacity-25"></i>
+                <p class="lead">Enter a county and state to find properties near water features.</p>
+            </div>
+        }
+
+        <!-- Debug stats panel -->
+        @if (_result is not null)
+        {
+            <div class="card border-0 bg-light mb-4">
+                <div class="card-header bg-secondary bg-opacity-10 border-0 py-2 px-3 d-flex align-items-center justify-content-between">
+                    <span class="fw-semibold small text-secondary text-uppercase letter-spacing-1">
+                        <i class="bi bi-bar-chart-line me-1"></i>Search Diagnostics
+                    </span>
+                    <span class="text-muted small">@_params.County County, @_params.State &mdash; radius @_params.RadiusMiles.ToString("0.0") mi</span>
+                </div>
+                <div class="card-body py-2 px-0">
+                    <table class="table table-sm table-borderless mb-0 debug-stats">
+                        <tbody>
+                            <tr class="section-header">
+                                <td colspan="2" class="px-3 pt-2 pb-1 text-muted small fw-semibold">
+                                    <i class="bi bi-building me-1"></i>RENTCAST
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="px-4 text-muted small">Properties returned</td>
+                                <td class="px-3 fw-bold text-primary">@_result.TotalFetched</td>
+                            </tr>
+                            <tr>
+                                <td class="px-4 text-muted small">With coordinates (eligible)</td>
+                                <td class="px-3 fw-bold">@_result.PropertiesChecked</td>
+                            </tr>
+                            <tr>
+                                <td class="px-4 text-muted small">No coordinates (skipped)</td>
+                                <td class="px-3 fw-bold text-warning">@_result.SkippedNoCoordinates</td>
+                            </tr>
+                            <tr class="section-header">
+                                <td colspan="2" class="px-3 pt-3 pb-1 text-muted small fw-semibold">
+                                    <i class="bi bi-water me-1"></i>USGS NHD PROXIMITY CHECK
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="px-4 text-muted small">Properties queried</td>
+                                <td class="px-3 fw-bold">@_result.PropertiesChecked</td>
+                            </tr>
+                            <tr>
+                                <td class="px-4 text-muted small">Total water features found</td>
+                                <td class="px-3 fw-bold text-info">@_result.TotalWaterFeaturesFound</td>
+                            </tr>
+                            <tr>
+                                <td class="px-4 text-muted small">Properties with water nearby</td>
+                                <td class="px-3 fw-bold text-success">@_result.PropertiesWithWater</td>
+                            </tr>
+                            <tr>
+                                <td class="px-4 text-muted small">Properties filtered out (no water)</td>
+                                <td class="px-3 fw-bold text-danger">@_result.PropertiesFilteredOut</td>
+                            </tr>
+                            @if (_result.PropertiesChecked > 0)
+                            {
+                                var pct = (int)Math.Round(_result.PropertiesWithWater / (double)_result.PropertiesChecked * 100);
+                                <tr>
+                                    <td class="px-4 text-muted small">Pass rate</td>
+                                    <td class="px-3 fw-bold">
+                                        @pct%
+                                        <div class="progress mt-1" style="height:4px;width:80px">
+                                            <div class="progress-bar bg-success" style="width:@pct%"></div>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            @if (_result.Properties.Count == 0)
+            {
+                <div class="alert alert-warning">
+                    <i class="bi bi-info-circle me-2"></i>
+                    No properties found within <strong>@_params.RadiusMiles.ToString("0.0") miles</strong>
+                    of the selected water feature types in <strong>@_params.County County, @_params.State</strong>.
+                    Try increasing the search radius or selecting additional feature types.
+                </div>
+            }
+            else
+            {
+                <!-- Sort / filter bar -->
+                <div class="d-flex align-items-center gap-3 mb-3 flex-wrap">
+                    <span class="text-muted small">Sort by:</span>
+                    <button class="btn btn-sm @(_sortBy == SortBy.WaterCount ? "btn-primary" : "btn-outline-secondary")"
+                            @onclick="() => SetSort(SortBy.WaterCount)">
+                        Water features
+                    </button>
+                    <button class="btn btn-sm @(_sortBy == SortBy.Price ? "btn-primary" : "btn-outline-secondary")"
+                            @onclick="() => SetSort(SortBy.Price)">
+                        Last sale price
+                    </button>
+                    <button class="btn btn-sm @(_sortBy == SortBy.YearBuilt ? "btn-primary" : "btn-outline-secondary")"
+                            @onclick="() => SetSort(SortBy.YearBuilt)">
+                        Year built
+                    </button>
+                    <button class="btn btn-sm @(_sortBy == SortBy.SqFt ? "btn-primary" : "btn-outline-secondary")"
+                            @onclick="() => SetSort(SortBy.SqFt)">
+                        Square footage
+                    </button>
+
+                    <input type="search"
+                           class="form-control form-control-sm ms-auto"
+                           style="max-width:220px"
+                           placeholder="Filter by address…"
+                           @bind="_filterText"
+                           @bind:event="oninput" />
+                </div>
+
+                <!-- Results table -->
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Address</th>
+                                <th>Type</th>
+                                <th class="text-center">Bed / Bath</th>
+                                <th class="text-end">Sq Ft</th>
+                                <th class="text-end">Year</th>
+                                <th class="text-end">Last Sale</th>
+                                <th>Water Features</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in SortedFilteredResults)
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="fw-medium">@item.Property.AddressLine1</div>
+                                        <div class="text-muted small">
+                                            @item.Property.City, @item.Property.State @item.Property.ZipCode
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-secondary">@(item.Property.PropertyType ?? "—")</span>
+                                    </td>
+                                    <td class="text-center text-nowrap">
+                                        @(item.Property.Bedrooms?.ToString() ?? "—") /
+                                        @(item.Property.Bathrooms?.ToString("0.#") ?? "—")
+                                    </td>
+                                    <td class="text-end text-nowrap">
+                                        @(item.Property.SquareFootage.HasValue
+                                            ? item.Property.SquareFootage.Value.ToString("N0")
+                                            : "—")
+                                    </td>
+                                    <td class="text-end">
+                                        @(item.Property.YearBuilt?.ToString() ?? "—")
+                                    </td>
+                                    <td class="text-end text-nowrap">
+                                        @if (item.Property.LastSalePrice.HasValue)
+                                        {
+                                            <span>$@item.Property.LastSalePrice.Value.ToString("N0")</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">—</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @foreach (var feature in item.NearbyWaterFeatures.Take(3))
+                                        {
+                                            <span class="badge @FeatureBadgeClass(feature.Category) me-1 mb-1">
+                                                @FeatureIcon(feature.Category) @feature.DisplayName
+                                            </span>
+                                        }
+                                        @if (item.NearbyWaterFeatures.Count > 3)
+                                        {
+                                            <span class="badge bg-light text-dark border">
+                                                +@(item.NearbyWaterFeatures.Count - 3) more
+                                            </span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private readonly SearchParameters _params = new();
+    private SearchResult? _result;
+    private SearchProgress? _progress;
+    private string? _errorMessage;
+    private bool _searching;
+    private string _filterText = string.Empty;
+    private SortBy _sortBy = SortBy.WaterCount;
+    private CancellationTokenSource? _cts;
+
+    private IEnumerable<PropertyWithWaterInfo> SortedFilteredResults
+    {
+        get
+        {
+            if (_result is null) return [];
+
+            var items = _result.Properties.AsEnumerable();
+
+            if (!string.IsNullOrWhiteSpace(_filterText))
+            {
+                var filter = _filterText.Trim();
+                items = items.Where(i =>
+                    (i.Property.AddressLine1?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (i.Property.City?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false));
+            }
+
+            return _sortBy switch
+            {
+                SortBy.Price => items.OrderByDescending(i => i.Property.LastSalePrice ?? 0),
+                SortBy.YearBuilt => items.OrderByDescending(i => i.Property.YearBuilt ?? 0),
+                SortBy.SqFt => items.OrderByDescending(i => i.Property.SquareFootage ?? 0),
+                _ => items.OrderByDescending(i => i.NearbyWaterFeatures.Count)
+            };
+        }
+    }
+
+    private async Task RunSearchAsync()
+    {
+        _errorMessage = null;
+        _result = null;
+        _searching = true;
+        _cts = new CancellationTokenSource();
+
+        var progress = new Progress<SearchProgress>(p =>
+        {
+            _progress = p;
+            InvokeAsync(StateHasChanged);
+        });
+
+        try
+        {
+            _result = await SearchService.SearchAsync(_params, progress, _cts.Token);
+            if (!_result.IsSuccess)
+                _errorMessage = _result.ErrorMessage;
+        }
+        catch (OperationCanceledException)
+        {
+            _errorMessage = "Search was cancelled.";
+            _result = null;
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Unexpected error: {ex.Message}";
+        }
+        finally
+        {
+            _searching = false;
+            _progress = null;
+            StateHasChanged();
+        }
+    }
+
+    private void CancelSearch()
+    {
+        _cts?.Cancel();
+    }
+
+    private void OnRadiusChanged(ChangeEventArgs e)
+    {
+        if (double.TryParse(e.Value?.ToString(),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var val))
+            _params.RadiusMiles = Math.Clamp(val, 0.1, 5.0);
+    }
+
+    private void SetSort(SortBy sortBy) => _sortBy = sortBy;
+
+    private static string FeatureBadgeClass(WaterFeatureCategory cat) => cat switch
+    {
+        WaterFeatureCategory.StreamRiverCreek => "bg-primary",
+        WaterFeatureCategory.LakePond => "bg-info text-dark",
+        WaterFeatureCategory.Reservoir => "bg-secondary",
+        _ => "bg-light text-dark border"
+    };
+
+    private static string FeatureIcon(WaterFeatureCategory cat) => cat switch
+    {
+        WaterFeatureCategory.StreamRiverCreek => "〰",
+        WaterFeatureCategory.LakePond => "🔵",
+        WaterFeatureCategory.Reservoir => "💧",
+        _ => "💦"
+    };
+
+    public void Dispose() => _cts?.Dispose();
+
+    private enum SortBy { WaterCount, Price, YearBuilt, SqFt }
+}

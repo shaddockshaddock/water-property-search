@@ -1,0 +1,42 @@
+## .NET / ASP.NET Core
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+# Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+
+# NuGet
+*.nupkg
+*.snupkg
+.nuget/packages/
+packages/
+*.lock.json
+
+# Rider / VS / VS Code
+.vs/
+.vscode/
+.idea/
+*.DS_Store
+
+# User secrets & sensitive config
+secrets.json
+appsettings.*.local.json
+
+# Claude Code project settings (may contain local secrets/keys)
+.claude/
+
+# Logs
+*.log
